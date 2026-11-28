@@ -78,6 +78,10 @@ frames, executed in order, then deleted. Output goes to `rt.txt` in the same fol
 | `cursor auto` | **Default.** Release the cursor while the window is unfocused, restore the game's own state when it regains focus |
 | `cursor free` | Force `CursorLockMode.None` every frame — breaks games that drive a virtual cursor from the locked state |
 | `cursor off` | Never touch cursor state |
+
+If you are shipping this inside a game patch (a translation mod, say) rather than using it
+as a development harness, default to `cursor off` in the shipped build. Players want the
+game's own behaviour; the agent only needs the release while it is working.
 | `log TEXT` | Write a line to the log |
 
 ```powershell
@@ -118,10 +122,11 @@ cursor-unlock utilities that clear `ClipCursor` do nothing here.
 `Cursor.lockState` is managed API — it can only be changed from inside the process.
 
 **Do not just force it to `None`.** That was the first implementation and it broke the game:
-many titles carry their own software cursor (a sprite in a `Canvas`) and move it from raw
-mouse deltas *only while the state is `Locked`*. Unlock unconditionally and their cursor
-freezes wherever it happened to be, while the real OS arrow appears next to it — two
-cursors, neither useful.
+many titles carry their own software cursor (a sprite in a `Canvas`) and accumulate raw mouse
+deltas into it, treating the last locked position as the origin. Unlock unconditionally and
+the two cursors move **in parallel** with a fixed offset that never closes — the game's
+cursor trailing the real pointer across the window, then stopping at the window edge while
+the real one leaves. Two cursors, moving together, never meeting.
 
 The default is therefore `auto`:
 

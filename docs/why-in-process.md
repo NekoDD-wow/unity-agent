@@ -114,26 +114,27 @@ of the session.
 ### 4b. The first fix was wrong, and the way it was wrong is instructive
 
 "Set it to `None` and never look back" produced a new bug almost immediately, reported from
-a real session: **after the window regained focus, the game's own cursor stopped tracking
-the mouse.**
+a real session: **the game's cursor and the real pointer drifted apart.**
 
-The capture showed why. Two cursors were on screen at once — the OS arrow, and the game's
-own little sprite from `/Canvas - Cursor/VirtualCursor`. The sprite sat still.
+The capture showed two cursors on screen at once. The **large arrow was the game's own
+sprite** (`/Canvas - Cursor/VirtualCursor`); the small one was the OS pointer. They did not
+fight — they moved **in parallel**, the game's cursor following the mouse with a fixed
+offset that never closed. The game's cursor also stopped at the window edge while the real
+pointer sailed out freely, and resumed once the pointer came back.
 
-Reading the tree over time made it worse:
+That offset is the tell. The game accumulates raw mouse deltas into its own cursor position,
+treating the last locked position as the origin. Under `Locked` that origin is the window
+centre, and the real pointer is pinned there too, so the two agree. Force `None` and the real
+pointer starts wherever it happens to be while the game keeps accumulating from centre —
+same deltas, permanently different origins. Two cursors, moving together, never meeting.
 
-```
-UI /Canvas - Cursor/VirtualCursor pos=-1500,2580 active=False
-```
-
-Off-screen and disabled. The game had been accumulating raw deltas into its own cursor
-position *only while `Cursor.lockState == Locked`*. With the state forced to `None` from the
-moment of load, that branch never ran, so the sprite froze at whatever value it last had and
-eventually drifted out of view. Meanwhile `Cursor.visible = true` revealed the OS arrow,
-which followed the mouse normally — so the user saw a working pointer *and* a dead one.
+(The tree can also show the sprite off-screen and inactive — `pos=-1500,2580 active=False` —
+when sampled after the pointer has left the window. Same offset running away, not a
+separate failure.)
 
 The lesson generalised: in a game with a software cursor, `Cursor.lockState` is not just a
-visibility flag, it is **input routing**. Overriding it changes what the game reads.
+visibility flag, it is **the input origin**. Overriding it does not change whether the game
+reads input, only where it thinks the pointer started.
 
 ### 4c. The policy that actually works
 
