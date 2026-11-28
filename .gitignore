@@ -1,0 +1,14 @@
+# build output
+bin/
+obj/
+*.user
+*.suo
+
+# third-party binaries are not vendored
+vendor/winhttp.dll
+vendor/*.dll
+
+# local noise
+*.log
+.DS_Store
+Thumbs.db
