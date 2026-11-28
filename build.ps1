@@ -95,7 +95,7 @@ debug_enabled = false
 debug_address = 127.0.0.1:10000
 debug_ibe = false
 "@ | Set-Content -LiteralPath (Join-Path $gameDir 'doorstop_config.ini') -Encoding utf8
-'4.3.0' | Set-Content -LiteralPath (Join-Path $gameDir '.doorstop_version') -Encoding utf8
+'4.6.0' | Set-Content -LiteralPath (Join-Path $gameDir '.doorstop_version') -Encoding utf8
 
 Copy-Item -LiteralPath $entryOut -Destination $gameDir -Force
 Copy-Item -LiteralPath $coreOut  -Destination $gameDir -Force

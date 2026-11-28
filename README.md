@@ -147,6 +147,11 @@ background. Focus is detected through `GetForegroundWindow()` +
 
 ## Limits
 
+- **Unity 6 needs Doorstop 4.6.0 or newer.** On Unity 6000.3.10f1 the 4.3.0 proxy loads,
+  runs `Doorstop.Entrypoint.Start()`, and then the player crashes right after
+  `Initialize engine version` — before `Assembly-CSharp` is even reported. Swapping in the
+  4.6.0 `winhttp.dll` fixes it with no other change. `build.ps1` writes `4.6.0` to
+  `.doorstop_version`; keep `vendor\winhttp.dll` at the same version.
 - Mono backend only, UGUI only. Pure IMGUI or custom-drawn games return an empty tree —
   fall back to `shot` plus real input.
 - Commands are driven by `Application.onBeforeRender`, which only runs while the game

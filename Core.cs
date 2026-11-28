@@ -369,13 +369,23 @@ public static class UnityAgent
             try { Log("  hit[" + i + "] " + PathOf(hits[i].gameObject.transform)); } catch { }
         }
         if (hits.Count == 0) return;
-        GameObject go = hits[0].gameObject;
-        ExecuteEvents.Execute(go, ped, ExecuteEvents.pointerEnterHandler);
-        ExecuteEvents.Execute(go, ped, ExecuteEvents.pointerDownHandler);
-        ExecuteEvents.Execute(go, ped, ExecuteEvents.pointerUpHandler);
-        ExecuteEvents.Execute(go, ped, ExecuteEvents.pointerClickHandler);
+        GameObject hitGo = hits[0].gameObject;
+
+        // The topmost graphic is usually the label, not the control. ExecuteEvents
+        // does not bubble, so dispatch to the nearest ancestor that implements the
+        // interface - that is what StandaloneInputModule does with its eventHandler.
+        GameObject pressGo = ExecuteEvents.GetEventHandler<IPointerDownHandler>(hitGo);
+        if (pressGo == null) pressGo = hitGo;
+        GameObject clickGo = ExecuteEvents.GetEventHandler<IPointerClickHandler>(hitGo);
+        if (clickGo == null) clickGo = hitGo;
+
+        ExecuteEvents.Execute(pressGo, ped, ExecuteEvents.pointerEnterHandler);
+        ExecuteEvents.Execute(pressGo, ped, ExecuteEvents.pointerDownHandler);
+        ExecuteEvents.Execute(pressGo, ped, ExecuteEvents.pointerUpHandler);
+        ExecuteEvents.Execute(clickGo, ped, ExecuteEvents.pointerClickHandler);
         clicks++;
-        Log("click done on " + go.name + " (total " + clicks + ")");
+        Log("click done hit=" + hitGo.name + " press=" + pressGo.name
+            + " click=" + clickGo.name + " (total " + clicks + ")");
     }
 
     static void DoPointer(float x, float y, int phase)
