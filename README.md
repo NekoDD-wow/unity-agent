@@ -74,9 +74,10 @@ frames, executed in order, then deleted. Output goes to `rt.txt` in the same fol
 | `btn KEYWORD` | Invoke `onClick` on every enabled Button whose path contains KEYWORD |
 | `shot NAME` | In-process screenshot to `NAME.png` |
 | `size` | Screen size, fullscreen flag, DPI, frame counter |
-| `cursor` | Print lock state |
-| `cursor free` | Force `CursorLockMode.None` + visible every frame (**default on**) |
-| `cursor lock` | Stop interfering, hand control back to the game |
+| `cursor` | Print mode, lock state, focus state, captured original |
+| `cursor auto` | **Default.** Release the cursor while the window is unfocused, restore the game's own state when it regains focus |
+| `cursor free` | Force `CursorLockMode.None` every frame — breaks games that drive a virtual cursor from the locked state |
+| `cursor off` | Never touch cursor state |
 | `log TEXT` | Write a line to the log |
 
 ```powershell
@@ -114,8 +115,30 @@ why the real cursor feels "hijacked": the engine calls `SetCursorPos(window cent
 frame. It is invisible to `GetClipCursor` (the clip rectangle stays the full screen), so
 cursor-unlock utilities that clear `ClipCursor` do nothing here.
 
-`Cursor.lockState` is managed API — it can only be changed from inside the process. This
-tool sets it to `None` every frame by default; `cursor lock` turns that off.
+`Cursor.lockState` is managed API — it can only be changed from inside the process.
+
+**Do not just force it to `None`.** That was the first implementation and it broke the game:
+many titles carry their own software cursor (a sprite in a `Canvas`) and move it from raw
+mouse deltas *only while the state is `Locked`*. Unlock unconditionally and their cursor
+freezes wherever it happened to be, while the real OS arrow appears next to it — two
+cursors, neither useful.
+
+The default is therefore `auto`:
+
+```
+frame 45   record whatever lock state the game chose, as its intent
+unfocused  Cursor.lockState = None, Cursor.visible = true
+focused    Cursor.lockState = <recorded intent>
+```
+
+The game behaves exactly as designed while it has focus, and the mouse is yours the moment
+you switch away. Verified both directions on the test target: unfocused → `SetCursorPos(400,300)`
+lands exactly on `400,300`; refocused → the game's own virtual cursor resumes tracking
+(`960,540 → 1392,701` after moving the mouse).
+
+One trap: `Application.isFocused` kept reporting `true` while the window was in the
+background. Focus is detected through `GetForegroundWindow()` +
+`GetWindowThreadProcessId` matched against the current process id instead.
 
 ## Limits
 

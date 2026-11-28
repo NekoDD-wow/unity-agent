@@ -74,8 +74,15 @@ or pass -ProxyPath <file>. The proxy is only a shim: it reads doorstop_config.in
 and loads target_assembly. Any Doorstop 4 x64 proxy works.
 "@
 }
-Copy-Item -LiteralPath $ProxyPath -Destination (Join-Path $gameDir 'winhttp.dll') -Force
-Write-Host "proxy: $ProxyPath"
+$proxyDst = Join-Path $gameDir 'winhttp.dll'
+$same = $false
+try { $same = ((Resolve-Path -LiteralPath $ProxyPath).Path -eq (Resolve-Path -LiteralPath $proxyDst -ErrorAction SilentlyContinue).Path) } catch { }
+if ($same) {
+  Write-Host "proxy: already in place"
+} else {
+  Copy-Item -LiteralPath $ProxyPath -Destination $proxyDst -Force
+  Write-Host "proxy: $ProxyPath"
+}
 
 @"
 [General]

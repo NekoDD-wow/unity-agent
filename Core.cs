@@ -25,7 +25,36 @@ public static class UnityAgent
     static string cmdFile;
     static int frame;
     static bool installed;
-    static bool cursorFree = true;
+    // 0 = auto: release the cursor only while the window is unfocused, hand the
+    //           game's own lock back when it regains focus.
+    // 1 = free: force CursorLockMode.None every frame. Breaks games whose own
+    //           virtual cursor is driven from the locked state.
+    // 2 = off : never touch cursor state.
+    static int cursorMode = 0;
+    static bool origReady;
+    static CursorLockMode origLock = CursorLockMode.Locked;
+
+    // Application.isFocused lies on some players (it kept reporting true while the
+    // window was in the background), so ask Win32 who actually owns the foreground.
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint GetCurrentProcessId();
+
+    static bool ForegroundIsMine()
+    {
+        try
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return false;
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            return pid == GetCurrentProcessId();
+        }
+        catch { return true; }
+    }
     static int clicks;
     static int shots;
 
@@ -70,17 +99,45 @@ public static class UnityAgent
     static void Tick()
     {
         frame++;
-        if (cursorFree)
+        ApplyCursorPolicy();
+        if (dragNow != null) StepDrag();
+        if (frame % 4 == 0) Poll();
+    }
+
+    // The game sets its own cursor policy at scene load (usually Locked, so it can
+    // drive a virtual cursor from raw deltas). Overriding it unconditionally makes
+    // that virtual cursor stop tracking the mouse. So: observe the game's chosen
+    // state first, release the cursor only while the window is in the background,
+    // and put the original state back when it regains focus.
+    static void ApplyCursorPolicy()
+    {
+        try
         {
-            try
+            if (!origReady)
+            {
+                if (frame == 45)
+                {
+                    origLock = Cursor.lockState;
+                    origReady = true;
+                    Log("cursor original=" + origLock + " visible=" + Cursor.visible);
+                }
+                return;
+            }
+            if (cursorMode == 2) return;
+
+            bool focused = ForegroundIsMine();
+
+            if (cursorMode == 1 || !focused)
             {
                 if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
                 if (!Cursor.visible) Cursor.visible = true;
             }
-            catch { }
+            else
+            {
+                if (Cursor.lockState != origLock) Cursor.lockState = origLock;
+            }
         }
-        if (dragNow != null) StepDrag();
-        if (frame % 4 == 0) Poll();
+        catch { }
     }
 
     // ---------------- drag state machine ----------------
@@ -242,21 +299,36 @@ public static class UnityAgent
     {
         if (mode == "free")
         {
-            cursorFree = true;
+            cursorMode = 1;
             try { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; } catch { }
-            Log("cursor FREE");
+            Log("cursor mode=FREE (always unlocked; games with a virtual cursor may stop tracking)");
         }
-        else if (mode == "lock")
+        else if (mode == "auto")
         {
-            cursorFree = false;
-            Log("cursor GAME");
+            cursorMode = 0;
+            Log("cursor mode=AUTO (unlock while unfocused, restore " + origLock + " on focus)");
+        }
+        else if (mode == "off" || mode == "lock")
+        {
+            cursorMode = 2;
+            Log("cursor mode=OFF (never touch cursor state)");
         }
         else
         {
             string ls = "?";
+            string ms = "?";
             bool vis = false;
-            try { ls = Cursor.lockState.ToString(); vis = Cursor.visible; } catch { }
-            Log("cursor lockState=" + ls + " visible=" + vis + " free=" + cursorFree);
+            bool foc = false;
+            try
+            {
+                ls = Cursor.lockState.ToString();
+                vis = Cursor.visible;
+                foc = ForegroundIsMine();
+                ms = cursorMode == 0 ? "auto" : (cursorMode == 1 ? "free" : "off");
+            }
+            catch { }
+            Log("cursor mode=" + ms + " lockState=" + ls + " visible=" + vis
+                + " focused=" + foc + " original=" + origLock + " captured=" + origReady);
         }
     }
 

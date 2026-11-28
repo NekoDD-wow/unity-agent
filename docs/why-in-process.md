@@ -111,6 +111,70 @@ A small detail worth knowing: the game sets the lock **once**, at scene load, no
 frame. A single `Cursor.lockState = None` from inside the process suppresses it for the rest
 of the session.
 
+### 4b. The first fix was wrong, and the way it was wrong is instructive
+
+"Set it to `None` and never look back" produced a new bug almost immediately, reported from
+a real session: **after the window regained focus, the game's own cursor stopped tracking
+the mouse.**
+
+The capture showed why. Two cursors were on screen at once — the OS arrow, and the game's
+own little sprite from `/Canvas - Cursor/VirtualCursor`. The sprite sat still.
+
+Reading the tree over time made it worse:
+
+```
+UI /Canvas - Cursor/VirtualCursor pos=-1500,2580 active=False
+```
+
+Off-screen and disabled. The game had been accumulating raw deltas into its own cursor
+position *only while `Cursor.lockState == Locked`*. With the state forced to `None` from the
+moment of load, that branch never ran, so the sprite froze at whatever value it last had and
+eventually drifted out of view. Meanwhile `Cursor.visible = true` revealed the OS arrow,
+which followed the mouse normally — so the user saw a working pointer *and* a dead one.
+
+The lesson generalised: in a game with a software cursor, `Cursor.lockState` is not just a
+visibility flag, it is **input routing**. Overriding it changes what the game reads.
+
+### 4c. The policy that actually works
+
+Observe first, then only interfere where it is needed:
+
+```
+frame 45   read and remember whatever lock state the game chose  (its intent)
+unfocused  Cursor.lockState = None, Cursor.visible = true
+focused    Cursor.lockState = <remembered intent>
+```
+
+Frame 45 exists because the game sets the state during scene load, and the first few frames
+are too early to see it.
+
+Measured on the target:
+
+| State | lockState | SetCursorPos(400,300) | Game's virtual cursor |
+| --- | --- | --- | --- |
+| foreground | `Locked` | snapped to centre | tracks the mouse (`960,540 → 1392,701`) |
+| background | `None` | lands exactly on `400,300` | frozen, disabled by the game |
+
+Which is the behaviour everyone wants: the game is untouched while you play it, and the
+mouse is yours the instant you switch away. No global hooks, no driver, no permanent
+unlock.
+
+### 4d. `Application.isFocused` is not trustworthy
+
+The first version of the policy used `Application.isFocused`. It reported `true` while
+`GetForegroundWindow()` was pointing at a different process entirely — a whole background
+session was classified as focused, so the cursor never got released.
+
+The reliable check is Win32:
+
+```csharp
+IntPtr h = GetForegroundWindow();
+uint pid; GetWindowThreadProcessId(h, out pid);
+bool focused = pid == GetCurrentProcessId();
+```
+
+Cheap enough to call every frame, and it agrees with what the OS is actually doing.
+
 ---
 
 ## 5. What existing tools actually do
