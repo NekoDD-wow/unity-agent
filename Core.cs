@@ -273,6 +273,10 @@ public static class UnityAgent
                 DoScroll(F(p[1]), F(p[2]), F(p[3]));
             else if (op == "btn" && p.Length >= 2)
                 DoButton(line.Substring(3).Trim());
+            else if (op == "rects")
+                DumpRects();
+            else if (op == "refl" && p.Length >= 2)
+                Reflect(p[1], p.Length >= 3 ? p[2] : "");
             else if (op == "dump")
                 DumpUI();
             else if (op == "shot")
@@ -357,6 +361,179 @@ public static class UnityAgent
         return hits[0].gameObject;
     }
 
+    static string Names(GameObject go)
+    {
+        if (go == null) return "";
+        Component[] cs2 = go.GetComponents<Component>();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cs2.Length; i++)
+        {
+            if (cs2[i] == null) { sb.Append("?, "); continue; }
+            if (i > 0) sb.Append(", ");
+            sb.Append(cs2[i].GetType().Name);
+        }
+        return sb.ToString();
+    }
+
+    // 反射列出某个类型的所有实例及其字段，用来还原游戏的内部状态（部位映射、
+    // 好感度、阶段标记之类）。只读，不写任何东西。
+    static string Describe(object v)
+    {
+        string s = DV(v, 3);
+        if (s.Length > 500) s = s.Substring(0, 500) + "...";
+        return s;
+    }
+
+    // Generic value printer: handles lists, nested objects and Unity references so a
+    // single `refl SomeManager` can walk from a component into the plain objects it
+    // owns (scenario state, hotspot tables, counters) which are otherwise invisible.
+    static string DV(object v, int depth)
+    {
+        if (v == null) return "null";
+        Type t = v.GetType();
+        if (t.IsPrimitive || t.IsEnum || v is string) return v.ToString();
+        // Unity value types (RectInt, Vector2Int, Color...) print usefully by themselves.
+        if (t.IsValueType) return v.ToString();
+        if (depth <= 0) return t.Name;
+
+        System.Collections.IList list = v as System.Collections.IList;
+        if (list != null)
+        {
+            StringBuilder lb = new StringBuilder();
+            lb.Append(t.Name).Append("(").Append(list.Count).Append("){");
+            int n = 0;
+            foreach (object it in list)
+            {
+                if (n >= 6) { lb.Append(" ..."); break; }
+                if (n > 0) lb.Append(" | ");
+                lb.Append(DV(it, depth - 1));
+                n++;
+            }
+            lb.Append("}");
+            return lb.ToString();
+        }
+
+        if (v is UnityEngine.Object)
+        {
+            UnityEngine.Object uo = v as UnityEngine.Object;
+            if (uo == null) return t.Name + ":<null>";
+            ScriptableObject so = v as ScriptableObject;
+            if (so == null || depth <= 0) return t.Name + ":" + uo.name;
+            // ScriptableObject: fall through and print its fields. Hotspot tables and
+            // scenario data normally live in assets, and their contents are the game.
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.Append(t.Name);
+        System.Reflection.FieldInfo[] fs = t.GetFields(
+            System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance);
+        int shown = 0;
+        for (int i = 0; i < fs.Length && shown < 16; i++)
+        {
+            object fv;
+            try { fv = fs[i].GetValue(v); } catch { continue; }
+            string name = fs[i].Name;
+            if (name.StartsWith("m_")) continue;
+            sb.Append(" ").Append(name).Append("=").Append(DV(fv, depth - 1));
+            shown++;
+        }
+        return sb.ToString();
+    }
+
+    static object GetField(object o, string name)
+    {
+        if (o == null) return null;
+        System.Reflection.FieldInfo[] fs = o.GetType().GetFields(
+            System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance);
+        for (int i = 0; i < fs.Length; i++)
+            if (fs[i].Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                try { return fs[i].GetValue(o); } catch { return null; }
+            }
+        return null;
+    }
+
+    // The clickable regions of the current scene: name, guide text, and rect.
+    // This is the "play logic" - every hot spot the game will react to.
+    static void DumpRects()
+    {
+        try
+        {
+            GameObject gs = GameObject.Find("/GameScene");
+            if (gs == null) { Log("rects: no /GameScene"); return; }
+            Component[] cs = gs.GetComponents<Component>();
+            object mgr = null;
+            for (int i = 0; i < cs.Length && mgr == null; i++)
+            {
+                if (cs[i] == null) continue;
+                if (cs[i].GetType().Name == "PointerRectManager") mgr = cs[i];
+            }
+            if (mgr == null) { Log("rects: PointerRectManager missing"); return; }
+
+            object matches = GetField(mgr, "matches");
+            System.Collections.IList ml = matches as System.Collections.IList;
+            Log("rects: hover matches = " + (ml == null ? "?" : ml.Count.ToString()));
+            if (ml != null)
+                for (int i = 0; i < ml.Count; i++)
+                    Log("  hover[" + i + "] " + Describe(ml[i]));
+
+            object data = GetField(mgr, "sceneClickRectData");
+            if (data == null) { Log("rects: no sceneClickRectData"); return; }
+            object groups = GetField(data, "clickRectGroups");
+            System.Collections.IList list = groups as System.Collections.IList;
+            if (list == null) { Log("rects: no clickRectGroups"); return; }
+            UnityEngine.Object uo = data as UnityEngine.Object;
+            Log("rects: " + list.Count + " groups in " + (uo == null ? "?" : uo.name));
+            for (int i = 0; i < list.Count; i++)
+                Log("  [" + i + "] " + DV(list[i], 6));
+        }
+        catch (Exception e) { Log("rects failed: " + e.Message); }
+    }
+
+    static void Reflect(string typeName, string filter)
+    {
+        GameObject[] all = UnityEngine.Object.FindObjectsOfType<GameObject>();
+        int n = 0;
+        for (int i = 0; i < all.Length && n < 40; i++)
+        {
+            Component[] cs2 = all[i].GetComponents<Component>();
+            for (int j = 0; j < cs2.Length; j++)
+            {
+                Component comp = cs2[j];
+                if (comp == null) continue;
+                string tn = comp.GetType().Name;
+                if (tn.IndexOf(typeName, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string path = "";
+                try { path = PathOf(all[i].transform); } catch { }
+                if (filter.Length > 0 && path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                n++;
+                Log("OBJ " + path + " [" + tn + "]");
+                System.Reflection.FieldInfo[] fs = comp.GetType().GetFields(
+                    System.Reflection.BindingFlags.Public
+                    | System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Instance);
+                for (int k = 0; k < fs.Length; k++)
+                {
+                    string v = "?";
+                    object o = null;
+                    try
+                    {
+                        o = fs[k].GetValue(comp);
+                        v = DV(o, 2);
+                        if (v.Length > 260) v = v.Substring(0, 260) + "...";
+                    }
+                    catch { }
+                    Log("   " + fs[k].Name + " = " + v);
+                }
+            }
+        }
+        Log("refl " + typeName + " found " + n);
+    }
+
     static void DoClick(float x, float y)
     {
         PointerEventData ped = BuildPointer(x, y);
@@ -364,9 +541,14 @@ public static class UnityAgent
         List<RaycastResult> hits = new List<RaycastResult>();
         EventSystem.current.RaycastAll(ped, hits);
         Log("click " + x + "," + y + " hits=" + hits.Count);
-        for (int i = 0; i < hits.Count && i < 5; i++)
+        for (int i = 0; i < hits.Count && i < 8; i++)
         {
-            try { Log("  hit[" + i + "] " + PathOf(hits[i].gameObject.transform)); } catch { }
+            try
+            {
+                Log("  hit[" + i + "] d=" + hits[i].depth + " " + PathOf(hits[i].gameObject.transform)
+                    + " components=" + Names(hits[i].gameObject));
+            }
+            catch { }
         }
         if (hits.Count == 0) return;
         GameObject hitGo = hits[0].gameObject;
@@ -475,17 +657,51 @@ public static class UnityAgent
                 {
                     RectTransform rt = g.rectTransform;
                     if (rt == null) continue;
-                    Vector3 wp = rt.position;
+                    // World corners are the only sane coordinate source: for a Screen
+                    // Space Overlay canvas they are screen pixels, so they survive any
+                    // CanvasScaler factor. pos/size alone were misleading on scaled
+                    // canvases (a 32x32 rect was really 96x96 on screen).
+                    Vector3[] cn = new Vector3[4];
+                    rt.GetWorldCorners(cn);
+                    int rl = (int)cn[0].x;
+                    int rr = (int)cn[2].x;
+                    int rtp = (int)(Screen.height - cn[1].y);
+                    int rbt = (int)(Screen.height - cn[0].y);
                     string label = "";
                     Text txt = g as Text;
                     if (txt != null && txt.text != null)
                     {
-                        label = txt.text.Replace("\n", "\\n");
-                        if (label.Length > 40) label = label.Substring(0, 40);
+                        label = txt.text;
+                    }
+                    else
+                    {
+                        // TextMeshPro is read through reflection so this assembly never
+                        // hard-references Unity.TextMeshPro.dll (which not every game has).
+                        string tn = g.GetType().Name;
+                        if (tn.IndexOf("TMP", StringComparison.OrdinalIgnoreCase) >= 0
+                            || tn.IndexOf("TextMeshPro", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            try
+                            {
+                                System.Reflection.PropertyInfo pi = g.GetType().GetProperty("text");
+                                if (pi != null)
+                                {
+                                    object v = pi.GetValue(g, null);
+                                    if (v != null) label = v.ToString();
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                    if (label != null)
+                    {
+                        label = label.Replace("\n", "\\n");
+                        if (label.Length > 60) label = label.Substring(0, 60);
                     }
                     Log("UI " + PathOf(g.transform)
-                        + " pos=" + (int)wp.x + "," + (int)(Screen.height - wp.y)
-                        + " size=" + (int)rt.rect.width + "x" + (int)rt.rect.height
+                        + " type=" + g.GetType().Name
+                        + " rect=[" + rl + "," + rtp + "," + rr + "," + rbt + "]"
+                        + " ray=" + (g.raycastTarget ? 1 : 0)
                         + " active=" + g.isActiveAndEnabled
                         + (label.Length > 0 ? " text=\"" + label + "\"" : ""));
                     total++;

@@ -66,23 +66,30 @@ frames, executed in order, then deleted. Output goes to `rt.txt` in the same fol
 
 | Command | Effect |
 | --- | --- |
-| `dump` | Every `Graphic` under every `Canvas`: path, top-left coords, size, active flag, text |
-| `click X Y` | Full UGUI click at client coords: enter → down → up → click |
+| `dump` | Every `Graphic` under every `Canvas`: path, component type, **screen-space rect**, `ray=`, active flag, text (UGUI `Text` and TMP via reflection) |
+| `click X Y` | Full UGUI click at client coords: enter → down → up → click, logging the whole raycast stack with component names |
 | `down X Y` / `up X Y` | Press or release only |
 | `drag X1 Y1 X2 Y2 [steps]` | Multi-frame drag (see below), default 24 steps |
 | `scroll X Y AMOUNT` | Wheel at a point; positive scrolls up |
 | `btn KEYWORD` | Invoke `onClick` on every enabled Button whose path contains KEYWORD |
 | `shot NAME` | In-process screenshot to `NAME.png` |
 | `size` | Screen size, fullscreen flag, DPI, frame counter |
+| `rects` | Current scene's clickable regions: action name, guide text, hitbox rect |
+| `refl TYPE [PATH]` | Reflect every component whose type name contains TYPE, expanding `List<>`, nested objects and `ScriptableObject` assets |
 | `cursor` | Print mode, lock state, focus state, captured original |
 | `cursor auto` | **Default.** Release the cursor while the window is unfocused, restore the game's own state when it regains focus |
 | `cursor free` | Force `CursorLockMode.None` every frame — breaks games that drive a virtual cursor from the locked state |
 | `cursor off` | Never touch cursor state |
+| `log TEXT` | Write a line to the log |
 
 If you are shipping this inside a game patch (a translation mod, say) rather than using it
 as a development harness, default to `cursor off` in the shipped build. Players want the
 game's own behaviour; the agent only needs the release while it is working.
-| `log TEXT` | Write a line to the log |
+
+`rects` and `refl` are the "read the gameplay" pair. On a visual novel that turned out to be
+`GameScene → PointerRectManager → SceneClickRectDatas`, three `ClickRectGroup`s with
+`actionName` / `guideText` / `hitboxes[].rect` — the whole interaction surface in one line
+of output, without a decompiler.
 
 ```powershell
 $plug = '<game>\BepInEx\plugins\UnityAgent'
@@ -161,6 +168,12 @@ background. Focus is detected through `GetForegroundWindow()` +
 - A game that reads `Input.mousePosition` directly instead of going through the event
   system will not respond to `click`/`drag`. Nothing outside the engine can fix that
   without a real pointer.
+- **Hover-driven hotspots are the common form of that last limit.** One visual novel keeps
+  a `PointerRectManager` that recomputes its `matches` list from the real pointer every
+  frame, and a click only acts on whatever is already in `matches`. Synthetic events never
+  update it, so those regions stay inert however precisely they are clicked. `rects` still
+  prints the table, and dialogue/menu buttons still work — the hover layer is the one part
+  that needs the real cursor over the target.
 
 ## License
 
